@@ -1,32 +1,30 @@
 ---
-title: <br>Dylan Maddux
+title: Dylan Maddux
 output: html_document
 ---
-<font size="3">Grinnell College - B.A. in [Psychology](https://www.grinnell.edu/academics/majors-concentrations/psychology) w/ Concentration in [Statistics](https://www.grinnell.edu/academics/majors-concentrations/statistics) 
+<font size="3">Grinnell College - B.A. in Psychology w/ Concentration in Statistics (class of 2025)
 
-<br>
+<div style="height: 0.5em;"></div>
 
-### Coding Experience:
+#### Projects:
 
- <font size="4">[Intro to Data Science](230page.html)
- 
- <font size="4">[Statistical Modeling](310page.html)
+<font size="3">[United States Crime Rates](https://sugoru.shinyapps.io/usicr/): An Interactive Geospatial Analysis using R Shiny
 
- <font size="4">[Categorical Data Analysis](395page.html)
+![ ](ss/screenshot_usicr.png){width=55%}
+
+<font size="3">[Postpartum Opioid Prescription: Logistic Regression](projects/postpartum_opioid.html)<br>
+<span style="font-size: 15px;">Depression and anxiety are associated with higher odds of a postpartum opioid prescription</span>
+
+<font size="3">[Wine Quality Ratings: Multiple Logistic Regression](projects/wine_rating_poster.pdf)<br>
+<span style="font-size: 15px;">Higher price, lower age, and old world origin are associated with better wine ratings</span>
+
+<div style="height: 0.5em;"></div>
  
-  <font size="4">[Directed Research](drpage.html)
+#### Skills:  
+ <font size="3">Data Wrangling: [Data Manipulation](pages/data_manipulation.html), [Core Programming](pages/core_programming.html)
  
- <br> 
- 
-### Relevant Courses:
-  <font size="3">[STA-395](https://catalog.grinnell.edu/preview_course_nopop.php?catoid=34&coid=75321): [Advanced Special Topic: Categorical Data Analysis](https://collinn.github.io/s25/395/s395s25.html) (R, Grinnell College)
-  
-  <font size="3">[STA-310](https://catalog.grinnell.edu/preview_course_nopop.php?catoid=20&coid=44235): Statistical Modeling (R, Grinnell College)
- 
-  <font size="3">[STA-230](https://catalog.grinnell.edu/preview_course_nopop.php?catoid=26&coid=53002): [Intro to Data Science](https://collinn.github.io/teaching/2023/s230f23.html) (R, Grinnell College)
-  
-  <font size="3">[STA-209](https://catalog.grinnell.edu/preview_course_nopop.php?catoid=20&coid=44226): Applied Statistics (Minitab, Grinnell College)
-  
-  <font size="3">[PSY-225](https://catalog.grinnell.edu/preview_course_nopop.php?catoid=16&coid=37828): Research Methods (SPSS, Grinnell College) 
-  
-  <font size="3">PSY-399: Directed Research (R, Grinnell College)
+ <font size="3">Data Visualization: [Statistical Visualization](pages/statistical_visualization.html), [Interactive Graphics](pages/interactive_graphics.html)
+
+ <font size="3">Statistical Modeling: [Linear Regression](pages/linear_regression.html), [Logistic Regression](pages/logistic_regression.html), [Poisson Regression](pages/poisson_regression.html), [Model Selection](pages/model_selection.html)
+
+ <font size="3">Machine Learning: [Principal Component Analysis](pages/principal_component_analysis.html), [Linear Discriminant Analysis](pages/linear_discriminant_analysis.html), [Decision Trees](pages/decision_trees.html)
