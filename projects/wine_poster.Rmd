@@ -1,0 +1,324 @@
+---
+title: "Wine Poster Project"
+author: "Dylan Maddux"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, fig.align = "center",
+  message = FALSE, warning = FALSE)
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+theme_set(
+  theme_bw(base_size = 14) +
+    theme(
+      panel.grid.minor = element_blank(),
+      plot.title = element_text(face = "bold"),
+      legend.position = "bottom",
+      strip.text = element_text(face = "bold")))
+
+# Use consistent colors for country-of-origin classifications.
+world_colors <- c(
+  "Old World" = "#0072B2",
+  "New World" = "#D55E00")
+
+wine_colors <- c(
+  "Red Wine" = "#802F46",
+  "White Wine" = "#B89B45")
+```
+
+```{r}
+# red wine analysis
+rwine <- read.csv('data/Red.csv')
+wwine <- read.csv('data/White.csv')
+
+# data wrangling
+rwinenew <- rwine %>%
+  mutate(World = ifelse(Country %in% c("Austria", "Bulgaria", "Croatia", "France", "Georgia", "Germany", "Greece", "Hungary", "Israel", "Italy", "Lebanon", "Moldova", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Switzerland", "Turkey"), "Old World", "New World")) %>%
+  mutate(World = factor(World)) %>%
+  rename(RatingNumber = Rating) %>%
+  mutate(Rating = ifelse(RatingNumber >= 3.9, 1, 0)) %>%
+  filter(Year != "N.V.") %>%
+  na.omit() %>%
+  mutate(Year = as.numeric(Year)) %>%
+  mutate(Age = 2020 - Year) %>%
+  mutate(LogPrice = log(Price))
+
+# data wrangling
+wwinenew <- wwine %>%
+  mutate(World = ifelse(Country %in% c("Austria", "Bulgaria", "Croatia", "Czech Republic", "France", "Georgia", "Germany", "Greece", "Hungary", "Israel", "Italy", "Lebanon", "Luxembourg", "Moldova", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Switzerland", "Turkey"), "Old World", "New World")) %>%
+  mutate(World = factor(World)) %>%
+  rename(RatingNumber = Rating) %>%
+  mutate(Rating = factor(RatingNumber >= 3.8, labels = c("Low", "High"))) %>%
+  filter(Year != "N.V.") %>%
+  na.omit() %>%
+  mutate(Year = as.numeric(Year)) %>%
+  mutate(Age = 2020 - Year) %>%
+  mutate(LogPrice = log(Price))
+
+# models
+rmod <- glm(Rating ~ LogPrice + Age + World, family = "binomial", data = rwinenew)
+wmod <- glm(Rating ~ LogPrice + Age + World, family = "binomial", data = wwinenew)
+```
+
+```{r}
+# Consistent colors for origin classifications and wine types.
+world_colors <- c(
+  "Old World" = "#0072B2",
+  "New World" = "#D55E00")
+
+wine_colors <- c(
+  "Red Wine" = "#802F46",
+  "White Wine" = "#B89B45")
+
+# Combine red and white wine datasets for descriptive analysis.
+wines <- bind_rows(
+  rwinenew %>%
+    select(Country, World, Age, Price, RatingNumber) %>%
+    mutate(Wine = "Red Wine"),
+  wwinenew %>%
+    select(Country, World, Age, Price, RatingNumber) %>%
+    mutate(Wine = "White Wine"))
+
+models <- list("Red Wine" = rmod, "White Wine" = wmod)
+
+# ------------------------------------------------------------
+# 1. Predicted Probability by Price
+# ------------------------------------------------------------
+
+# Generate conditional predictions from each fitted model.
+get_predictions <- function(grid) {
+  bind_rows(lapply(names(models), function(wine) {
+    grid %>%
+      mutate(
+        Probability = predict(models[[wine]], grid, type = "response"),
+        Wine = wine)
+  }))
+}
+
+# Compare prices from €5–€200 while holding wine age constant.
+price_grid <- expand.grid(
+  Price = exp(seq(log(5), log(200), length.out = 200)),
+  Age = 5,
+  World = c("New World", "Old World")) %>%
+  mutate(LogPrice = log(Price))
+
+price_predictions <- get_predictions(price_grid)
+
+probability_plot <- ggplot(
+  price_predictions,
+  aes(Price, Probability, color = World)) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~Wine) +
+  scale_color_manual(values = world_colors) +
+  scale_x_log10(
+    breaks = c(5, 10, 25, 50, 100, 200),
+    labels = scales::label_currency(prefix = "€", accuracy = 1)) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0, 1, 0.25),
+    limits = c(0, 1)) +
+  labs(
+    title = "Estimated probability of a high wine rating",
+    x = "Price (log scale)",
+    y = "Estimated probability",
+    color = "Origin",
+    caption = "Wine age held constant at five years.")
+
+probability_plot
+
+# ------------------------------------------------------------
+# 2. Adjusted Odds Ratios
+# ------------------------------------------------------------
+
+# Extract odds ratios and confidence intervals from each model.
+# Express the price association as a doubling in price.
+get_odds_ratios <- function(model, wine) {
+  terms <- c("LogPrice", "Age", "WorldOld World")
+  ci <- confint(model)[terms, , drop = FALSE]
+  increments <- c(log(2), 1, 1)
+
+  data.frame(
+    Wine = wine,
+    Predictor = c(
+      "Price (doubling)",
+      "Age (+1 year)",
+      "Old World vs. New World"),
+    OR = exp(coef(model)[terms] * increments),
+    Lower = exp(ci[, 1] * increments),
+    Upper = exp(ci[, 2] * increments),
+    row.names = NULL)
+}
+
+odds_ratios <- bind_rows(lapply(names(models), function(wine) {
+  get_odds_ratios(models[[wine]], wine)
+}))
+
+# Compare adjusted associations across red and white wine models.
+odds_plot <- ggplot(
+  odds_ratios,
+  aes(OR, Predictor, color = Wine)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "grey50") +
+  geom_errorbar(
+    aes(xmin = Lower, xmax = Upper),
+    orientation = "y",
+    position = position_dodge(0.5),
+    width = 0.15) +
+  geom_point(position = position_dodge(0.5), size = 3) +
+  scale_color_manual(values = wine_colors) +
+  scale_x_log10(breaks = c(0.5, 1, 2, 4, 8)) +
+  scale_y_discrete(limits = rev(c(
+    "Price (doubling)",
+    "Age (+1 year)",
+    "Old World vs. New World"))) +
+  labs(
+    title = "Adjusted associations with high wine ratings",
+    x = "Odds ratio (95% CI, log scale)",
+    y = NULL,
+    color = NULL)
+
+odds_plot
+
+# Alternative formatted odds ratio table.
+odds_ratios %>%
+  mutate(Estimate = sprintf("%.2f (%.2f–%.2f)", OR, Lower, Upper)) %>%
+  select(Predictor, Wine, Estimate) %>%
+  pivot_wider(names_from = Wine, values_from = Estimate) %>%
+  knitr::kable()
+
+# ------------------------------------------------------------
+# 3. Mean Ratings by Age Group
+# ------------------------------------------------------------
+
+# Use consistent age categories to compare both wine types.
+age_summary <- wines %>%
+  filter(!is.na(RatingNumber)) %>%
+  mutate(
+    Age_Group = cut(
+      Age,
+      breaks = c(0, 6, 11, 16, Inf),
+      right = FALSE,
+      labels = c("0–5", "6–10", "11–15", "16+"))) %>%
+  filter(!is.na(Age_Group)) %>%
+  group_by(Wine, Age_Group) %>%
+  summarize(
+    Mean_Rating = mean(RatingNumber),
+    n = n(),
+    .groups = "drop")
+
+# Display mean ratings and sample sizes in a combined table.
+age_summary %>%
+  mutate(
+    Mean_Rating = sprintf("%.2f", Mean_Rating),
+    n = scales::comma(n)) %>%
+  pivot_wider(
+    names_from = Wine,
+    values_from = c(Mean_Rating, n)) %>%
+  select(
+    Age_Group,
+    `Mean_Rating_Red Wine`, `n_Red Wine`,
+    `Mean_Rating_White Wine`, `n_White Wine`) %>%
+  knitr::kable(
+    col.names = c(
+      "Age (years)", "Red rating", "Red n",
+      "White rating", "White n"))
+
+# Optional visualization of unadjusted mean ratings.
+age_plot <- ggplot(
+  age_summary,
+  aes(Age_Group, Mean_Rating, color = Wine, group = Wine)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 3) +
+  geom_text(
+    aes(label = paste0("n = ", scales::comma(n))),
+    vjust = -1,
+    size = 3.5,
+    show.legend = FALSE) +
+  scale_color_manual(values = wine_colors) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.2))) +
+  labs(
+    title = "Average wine ratings by age group",
+    x = "Wine age (years)",
+    y = "Mean rating",
+    color = NULL)
+
+age_plot
+
+# ------------------------------------------------------------
+# 4. Adjusted Relationship Between Age and Ratings
+# ------------------------------------------------------------
+
+# Estimate the age association while holding price constant at €25.
+age_grid <- expand.grid(
+  Age = 1:15,
+  Price = 25,
+  World = c("New World", "Old World")) %>%
+  mutate(LogPrice = log(Price))
+
+age_predictions <- get_predictions(age_grid)
+
+adjusted_age_plot <- ggplot(
+  age_predictions,
+  aes(Age, Probability, color = World)) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~Wine) +
+  scale_color_manual(values = world_colors) +
+  scale_x_continuous(breaks = c(1, 5, 10, 15)) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0, 1, 0.25),
+    limits = c(0, 1)) +
+  labs(
+    title = "Estimated probability of a high rating by age",
+    x = "Wine age (years)",
+    y = "Estimated probability",
+    color = "Origin",
+    caption = "Wine price held constant at €25.")
+
+adjusted_age_plot
+
+# ------------------------------------------------------------
+# 5. Rating Distributions by Country
+# ------------------------------------------------------------
+
+# Restrict country comparisons to groups with at least 50 ratings.
+country_data <- wines %>%
+  filter(!is.na(RatingNumber)) %>%
+  group_by(Wine, Country) %>%
+  filter(n() >= 50) %>%
+  ungroup()
+
+country_plot <- ggplot(
+  country_data,
+  aes(Country, RatingNumber, fill = World)) +
+  geom_boxplot(alpha = 0.75, outlier.size = 1, width = 0.7) +
+  facet_wrap(~Wine, ncol = 1) +
+  scale_fill_manual(values = world_colors) +
+  labs(
+    title = "Distribution of wine ratings by country",
+    x = NULL,
+    y = "Rating",
+    fill = "Origin",
+    caption = "Countries with at least 50 wine records per wine type.") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+country_plot
+
+# ------------------------------------------------------------
+# 6. Export Figures for PowerPoint
+# ------------------------------------------------------------
+
+ggsave("wine_probability.png", probability_plot,
+  width = 10, height = 5, dpi = 300, bg = "white")
+ggsave("wine_odds_ratios.png", odds_plot,
+  width = 9, height = 4.5, dpi = 300, bg = "white")
+ggsave("wine_age.png", age_plot,
+  width = 8, height = 5, dpi = 300, bg = "white")
+ggsave("wine_adjusted_age.png", adjusted_age_plot,
+  width = 10, height = 5, dpi = 300, bg = "white")
+ggsave("wine_country.png", country_plot,
+  width = 10, height = 7, dpi = 300, bg = "white")
+```
