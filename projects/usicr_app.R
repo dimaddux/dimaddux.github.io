@@ -11,15 +11,18 @@ library(sf)
 
 # 1. LOAD AND ORGANIZE DATA-----------------------------------
 # Shared objects are created once per R worker, not per session
-# Restrict the dashboard (not the source files) to the lower 48 and D.C.
+# Restrict the dashboard (not the source files) to the lower 48 and D.C
 # Calculate combined crime totals and rates without treating missing counts as zero
 prepare_counties <- function(dat) {
   dat %>%
     filter(!is.na(state), !state %in% c("Alaska", "Hawaii")) %>%
     mutate(
       total_total = violent_total + property_total,
-      total_rate = if_else(CPOPCRIM > 0,
-                           total_total / CPOPCRIM * 100000, NA_real_),
+      total_rate = if_else(
+        is.finite(CPOPCRIM) & CPOPCRIM > 0 & is.finite(total_total),
+        total_total / CPOPCRIM * 100000,
+        NA_real_
+      ),
       total_rate_label = case_when(
         is.na(total_rate) ~ "N/A",
         COVIND == 0 ~ paste0(round(total_rate, 1), "*"),
@@ -45,7 +48,7 @@ fmt <- function(x, digits = 0) {
 }
 
 # Calculate a state rate using matching counts and denominators
-# No reporting-completeness or population-coverage cutoff is applied
+# No reporting-completeness cutoff is applied
 aggregate_rate <- function(total, population) {
   valid <- is.finite(total) & is.finite(population) & population > 0
   if (!any(valid)) return(NA_real_)
@@ -81,11 +84,11 @@ state_data <- county_data %>%
 states_only <- state_data %>% filter(state != "District of Columbia")
 
 # Dissolve county boundaries to create state polygons once at startup
-# Use projected coordinates for the geometric union, then return to WGS84
+# Use an equal-area projected CRS for geographic aggregation, then return to WGS84 for compatibility with Leaflet
 state_map <- county_map %>%
   filter(!is.na(state)) %>%
   select(state) %>%
-  st_transform(2163) %>%
+  st_transform(9311) %>%
   st_make_valid() %>%
   group_by(state) %>%
   summarise(.groups = "drop") %>%
@@ -111,7 +114,7 @@ make_palettes <- function(dat) {
 state_palettes <- make_palettes(states_only)
 county_palettes <- make_palettes(county_data)
 
-# Full national extent and a small margin for coastlines and map controls
+# National geographic extent used to calculate the initial map viewport
 # Leaflet uses [longitude, latitude] in R, but [latitude, longitude] in JS
 us_bounds <- st_bbox(state_map)
 
@@ -139,24 +142,21 @@ ui <- fluidPage(
         align-items: center;
         padding-top: 6px;
     }
-    .leaflet .legend i {
-        float: none;
-        flex-shrink: 0;
-        margin-right: 6px;
-    }
-    .table-wrapper {
-    position: relative;
-    padding-left: 36px;
-    }
     .leaflet .legend {
         font-size: 11px;
         line-height: 15px;
         padding: 6px 8px;
     }
-        .leaflet .legend i {
+    .leaflet .legend i {
+        float: none;
+        flex-shrink: 0;
         width: 12px;
         height: 12px;
         margin-right: 5px;
+    }
+    .table-wrapper {
+        position: relative;
+        padding-left: 36px;
     }
     .clear-filter-btn {
         position: absolute;
@@ -167,15 +167,15 @@ ui <- fluidPage(
         background-color: white;
         border: 1px solid #ddd;
     }
-        .clear-filter-btn:hover {
+    .clear-filter-btn:hover {
         background-color: #e9ecef;
     }
     .zero-covind::after {
-    content: '*';
+        content: '*';
     }
     .missing-value {
-    color: #B0B0B0;
-    font-style: italic;
+        color: #767676;
+        font-style: italic;
     }"))),
   p("Created by Dylan Maddux",
     style = "color: #888; font-size: 14px; float: right;
@@ -190,8 +190,8 @@ ui <- fluidPage(
       selectInput("crime", "Crime Type", crime_choices),
       hr(),
       helpText("Select or click a state to explore its counties. Click another state to switch, or use the map reset button to return to All."),
-      helpText("Gray polygons indicate unavailable crime rates."),
-      helpText("COVIND (0–100) represents the proportion of county data that is reported for a given year."),
+      helpText("Gray data polygons indicate unavailable rates. Pale neighboring states can be selected."),
+      helpText("COVIND (0–100) measures population-weighted reporting completeness."),
       helpText("* indicates an available crime rate with COVIND = 0."),
       hr(),
       downloadButton("download", "Download Data")
@@ -218,25 +218,202 @@ ui <- fluidPage(
             DTOutput("table")
           )
         ),
-        tabPanel("Methodology", value = "methodology",
-                 h3("Data sources"),
-                 tags$p(tags$a("ICPSR Study 37059, Part 4: Crimes Reported",
-                               href = "https://doi.org/10.3886/ICPSR37059",
-                               target = "_blank"),
-                        " — FBI UCR data processed by ICPSR for research."),
-                 p("Supplementary population: US Census 2010–2020 intercensal estimates for 2016. Geography: 2016 Census county boundaries."),
-                 h3("Crime definitions"),
-                 p("Violent crime: murder, rape, robbery and aggravated assault."),
-                 p("Property crime: burglary, larceny, motor vehicle theft and arson. This differs from the published ICPSR PROPERTY total."),
-                 p("Total crime: violent crime plus property crime, including arson."),
-                 h3("Rates and missing data"),
-                 p("County rates divide offense totals by CPOPCRIM and multiply by 100,000. Rates are unavailable when reporting population is zero or missing, or required offense counts are missing."),
-                 p("State rates aggregate counts and reporting populations from counties with calculable rates. They are not official statewide FBI estimates. Special jurisdictions are excluded from the county-based aggregation."),
-                 p("No additional imputation or coverage-based exclusions are applied. ICPSR estimates may include adjustments for incomplete reporting and geographic allocation."),
-                 p("COVIND measures population-weighted reporting completeness. An asterisk marks an available county rate with COVIND = 0. The population coverage ratio compares UCR reporting population with Census population; it is approximate and may exceed 100%."),
-                 p("Rates may not represent the entire county or state population. Rates for small reporting populations may be unstable. State and county maps use separate national color scales."),
-                 p("Geographic scope: the contiguous 48 states and Washington, D.C. Alaska and Hawaii are excluded from maps, tables, downloads and color scales. D.C. is excluded from the state-level color scale."),
-                 p("Total state crime rates use the counties with both offense totals available and a positive reporting population. If contributing counties differ by crime type, the combined rate need not equal the sum of separately calculated state rates.")
+        tabPanel(
+          "Methodology", value = "methodology",
+          
+          # Project overview
+          h3("Project Overview"),
+          p("This project provides an interactive dashboard for exploring the geographic distribution of reported crime across the United States in 2016. By integrating federal crime statistics, Census population estimates, and geographic boundary data, the dashboard enables users to compare crime rates at both the state and county levels."),
+          p("Built in R using Shiny, dplyr, sf, Leaflet, and DT, the project demonstrates data integration, geographic standardization, statistical analysis, and interactive visualization. Its purpose is exploratory rather than predictive or causal."),
+          
+          # Dashboard functionality
+          h3("Using the Dashboard"),
+          tags$ul(
+            tags$li(
+              strong("Geographic exploration: "),
+              "Select a state through the dropdown menu or interactive map to explore its constituent counties. The reset control restores the national view."
+            ),
+            tags$li(
+              strong("Crime type: "),
+              "Compare violent, property, or total index crime rates."
+            ),
+            tags$li(
+              strong("Map visualization: "),
+              "Darker shades represent higher crime rates, while gray polygons indicate unavailable data. State and county views use separate color scales."
+            ),
+            tags$li(
+              strong("Data tables and downloads: "),
+              "Explore searchable, sortable statistics and export data for the selected geographic area."
+            )
+          ),
+          
+          # Data sources and selection
+          h3("Data Sources and Selection"),
+          p("Three publicly available datasets form the basis of the analysis:"),
+          tags$ul(
+            tags$li(
+              strong("Crime data: "),
+              tags$a(
+                "ICPSR Study 37059, Part 4: Crimes Reported",
+                href = "https://doi.org/10.3886/ICPSR37059",
+                target = "_blank"
+              ),
+              " — FBI Uniform Crime Reporting (UCR) statistics aggregated to the county level by ICPSR."
+            ),
+            tags$li(
+              strong("Population data: "),
+              tags$a(
+                "US Census Bureau 2010–2020 Intercensal Population Estimates",
+                href = "https://www.census.gov/data/tables/time-series/demo/popest/intercensal-2010-2020-counties.html",
+                target = "_blank"
+              ),
+              " — Revised county-level population estimates for July 1, 2016."
+            ),
+            tags$li(
+              strong("Geographic data: "),
+              tags$a(
+                "US Census Bureau Cartographic Boundary Files",
+                href = "https://www.census.gov/geographies/mapping-files/time-series/geo/carto-boundary-file.html",
+                target = "_blank"
+              ),
+              " — 2016 county boundaries accessed through the tigris package in R."
+            )
+          ),
+          p("The year 2016 represents the most recent release identified within the historical ICPSR county-level reporting series used for this project. More recent crime data sources were considered but introduce additional challenges involving agency-level aggregation, overlapping jurisdictions, and incomplete reporting. The selected dataset provides an established methodology for addressing these challenges."),
+          p(
+            "Further technical documentation is available in the ",
+            tags$a(
+              "ICPSR Study 37059 Codebook",
+              href = "https://www.icpsr.umich.edu/web/NACJD/studies/37059/datadocumentation",
+              target = "_blank"
+            ),
+            "."
+          ),
+          
+          # Data preparation and validation
+          h3("Data Preparation and Validation"),
+          p("The datasets were cleaned, standardized, and integrated in R through the following procedures:"),
+          tags$ul(
+            tags$li(
+              strong("Data integration: "),
+              "Merged crime statistics, Census population estimates, and geographic boundaries using standardized five-digit FIPS codes."
+            ),
+            tags$li(
+              strong("Geographic reconciliation: "),
+              "Resolved historical county identifiers, including obsolete independent cities in Virginia and a discontinued county-equivalent record in Montana."
+            ),
+            tags$li(
+              strong("Data validation: "),
+              "Checked for duplicate identifiers, unmatched geographic records, missing observations, and inconsistencies between published crime totals and individual offense counts."
+            ),
+            tags$li(
+              strong("Variable engineering: "),
+              "Calculated standardized offense totals and population-adjusted crime rates using consistent definitions."
+            ),
+            tags$li(
+              strong("Missing data management: "),
+              "Preserved unavailable observations without treating missing values as zero crime."
+            )
+          ),
+          p("The original crime dataset contained 3,179 records. Following geographic reconciliation and Census data integration, the prepared nationwide dataset contained 3,142 county and county-equivalent observations, with no duplicate FIPS identifiers or unmatched geographic names."),
+          p("The dashboard covers the contiguous 48 states and Washington, D.C. Alaska and Hawaii are excluded from the application, while D.C. is excluded from the state-level color scale due to its predominantly urban composition and distinct administrative status."),
+          
+          # Crime definitions
+          h3("Crime Definitions"),
+          p("The analysis encompasses eight offense categories associated with the historical UCR index crime framework."),
+          tags$table(
+            class = "table table-bordered",
+            style = "max-width: 800px;",
+            tags$thead(
+              tags$tr(
+                tags$th("Measure"),
+                tags$th("Included Offenses")
+              )
+            ),
+            tags$tbody(
+              tags$tr(
+                tags$td(strong("Violent Crime")),
+                tags$td("Murder, rape, robbery, and aggravated assault")
+              ),
+              tags$tr(
+                tags$td(strong("Property Crime")),
+                tags$td("Burglary, larceny, motor vehicle theft, and arson")
+              ),
+              tags$tr(
+                tags$td(strong("Total Index Crime")),
+                tags$td("Violent and property offenses combined")
+              )
+            )
+          ),
+          p("Unlike the published ICPSR PROPERTY variable, this project's property crime measure includes arson, consistent with its classification under the FBI's Uniform Crime Reporting framework. Arson is generally excluded from official aggregate property crime estimates due to inconsistent agency participation and variations in reporting practices, which may affect the reliability of comparisons across geographic areas."),
+          p("Total index crime represents the sum of these eight offense categories, not all criminal activity or a standardized measure of crime severity."),
+          
+          # Crime rate calculations
+          h3("Crime Rate Calculations"),
+          h4("County-Level Rates"),
+          p("Crime rates are standardized per 100,000 individuals to facilitate comparisons between areas of different population sizes."),
+          withMathJax(
+            helpText(
+              "$$\\text{Crime Rate} =
+      \\frac{\\text{Total Offenses}}{\\text{Reporting Population}}
+      \\times 100,000$$"
+            )
+          ),
+          p("The denominator is the reporting population (CPOPCRIM) provided by ICPSR. Census population estimates serve as supplementary information and are not used to calculate crime rates."),
+          h4("State-Level Rates"),
+          p("State rates aggregate offense counts and corresponding reporting populations from counties with available rates."),
+          withMathJax(
+            helpText(
+              "$$\\text{State Crime Rate} =\\;
+      \\frac{\\sum \\text{County Offenses}}
+      {\\sum \\text{Reporting Populations}}
+      \\times\\; 100,000$$"
+            )
+          ),
+          p("This population-weighted approach avoids assigning equal influence to counties of substantially different population sizes. Total crime rates include only counties with both violent and property offense totals available. When all three state measures are displayed, the reporting population refers to total crime; the individual crime rates may use different contributing counties."),
+          p("These calculations are derived from county-level data and do not represent official statewide FBI estimates."),
+          
+          # Reporting completeness and missing data
+          h3("Reporting Completeness and Missing Data"),
+          p("The ICPSR coverage indicator (COVIND) measures population-weighted reporting completeness on a scale from 0 to 100. A value of 100 does not necessarily indicate participation by every law enforcement agency within a county."),
+          p("The following rules were applied:"),
+          tags$ul(
+            tags$li("Records with both zero reporting population and zero reporting completeness are treated as missing."),
+            tags$li("Rates are unavailable when reporting populations are zero or missing, or required offense counts are unavailable."),
+            tags$li("An asterisk (*) identifies an available rate with a reporting completeness indicator of zero."),
+            tags$li("No additional statistical imputation or reporting completeness thresholds are applied.")
+          ),
+          p("The analysis retains the original ICPSR estimation procedures for incomplete reporting. Tribal agency records and other special jurisdiction records without conventional county assignments are excluded from county-based aggregation, potentially limiting representation of these areas."),
+          
+          # Analytical limitations
+          h3("Limitations"),
+          p("Several considerations are important when interpreting the dashboard:"),
+          tags$ul(
+            tags$li(
+              strong("Historical scope: "),
+              "The data reflect reported crime in 2016, not current conditions."
+            ),
+            tags$li(
+              strong("Incomplete reporting: "),
+              "Underreporting and inconsistent agency participation may affect geographic comparisons. ICPSR identifies Mississippi and South Dakota as having particularly limited offense data."
+            ),
+            tags$li(
+              strong("Geographic allocation: "),
+              "Some crime statistics are distributed across counties through estimation procedures rather than directly observed at the county level."
+            ),
+            tags$li(
+              strong("Small populations: "),
+              "Relatively minor changes in offense counts can substantially affect rates in sparsely populated areas."
+            ),
+            tags$li(
+              strong("Interpretation: "),
+              "Geographic associations should not be interpreted as evidence of causal relationships."
+            )
+          ),
+          
+          # Future development
+          h3("Future Development"),
+          p("Future development will focus on integrating multiple reporting years and introducing an interactive year-selection filter to explore changes in crime rates over time. This expansion will require harmonizing historical county boundaries, offense definitions, reporting methodologies, and population estimates, particularly following the FBI's transition toward the National Incident-Based Reporting System (NIBRS) in 2021.")
         )
       )
     )
@@ -392,10 +569,9 @@ server <- function(input, output, session) {
     if (is.null(dat) || nrow(dat) == 0) return(invisible(NULL))
     
     values <- dat[[input$crime]]
-    crime_prefix <- sub("_rate$", "", input$crime)
     
-    # Leave other states visible and clickable in the county view
-    # Neutral outlines/fill are not part of the county crime color scale
+    # Keep other states visible and selectable in the county view
+    # Their neutral fill is not part of the county crime color scale
     if (input$state != "All") {
       neighbors <- state_map %>% filter(state != input$state)
       proxy <- proxy %>% addPolygons(
@@ -414,35 +590,37 @@ server <- function(input, output, session) {
       location <- dat$state
       ids <- paste0("state:", dat$state)
       rate_text <- fmt(values, 1)
-      details <- NULL
+      popup_text <- NULL
+      labels <- lapply(
+        paste0("<b>", htmltools::htmlEscape(location), "</b>: ", rate_text),
+        htmltools::HTML
+      )
     } else {
       pal <- county_palettes[[input$crime]]
       legend_values <- county_data[[input$crime]]
-      location <- paste(dat$county, sep = ", ")
+      location <- dat$county
       ids <- paste0("county:", dat$fips)
       rate_text <- dat[[paste0(input$crime, "_label")]]
       rate_text[is.na(rate_text)] <- "N/A"
-      details <- paste0("<br>Reporting population: ", fmt(dat$CPOPCRIM),
-                        "<br>COVIND: ", fmt(dat$COVIND, 1))
+      
+      # County popups show rates, population and reporting completeness
+      popup_text <- paste0(
+        "<b>", htmltools::htmlEscape(location), "</b>",
+        "<br>", crime_label(), ": ", rate_text,
+        " per 100,000<br>Census population: ", fmt(dat$census_population),
+        "<br>Reporting population: ", fmt(dat$CPOPCRIM),
+        "<br>COVIND: ", fmt(dat$COVIND, 1)
+      )
+      labels <- paste0(location, ": ", rate_text)
     }
-    
-    # Add crime rates, population figures and reporting information to popups
-    popup_text <- paste0("<b>", htmltools::htmlEscape(location), "</b>",
-                         "<br>", crime_label(), ": ", rate_text,
-                         " per 100,000<br>Census population: ", fmt(dat$census_population),
-                         details)
     
     proxy <- proxy %>%
       addPolygons(data = dat, layerId = ids,
                   fillColor = pal(values), fillOpacity = 0.8,
                   color = "#666666", weight = 0.5, opacity = 1,
                   smoothFactor = 1,
-                  popup = if (input$state == "All") NULL else popup_text,
-                  label = if (input$state == "All") {
-                    lapply(paste0("<b>", htmltools::htmlEscape(location), "</b>: ", rate_text), htmltools::HTML)
-                  } else {
-                    paste0(location, ": ", rate_text)
-                  },
+                  popup = popup_text,
+                  label = labels,
                   highlightOptions = highlightOptions(weight = 2, color = "#333333",
                                                       fillOpacity = 0.95, bringToFront = TRUE))
     
@@ -502,17 +680,25 @@ server <- function(input, output, session) {
     )
   })
   
-  # Display all three crime types in the table regardless of the map selection
-  # DT renderers preserve numeric sorting while adding asterisks to display text
+  # Display crime totals and rates according to the selected crime type
+  # Preserve numeric sorting, missing-value styling, and COVIND asterisks
   output$table <- renderDT({
+    req(input$crime %in% unname(crime_choices))
     dat <- selected_data()
     validate(need(!is.null(dat) && nrow(dat) > 0, "No data available."))
+    is_state_view <- input$state == "All"
     
-    if (input$state == "All") {
+    # Set geographic identifiers and the relevant reporting population
+    if (is_state_view) {
       dat <- dat %>% transmute(
         State = state,
         `Census Population` = census_population,
-        `Reporting Population` = total_population,
+        `Reporting Population` = switch(
+          input$crime,
+          "violent_rate" = violent_population,
+          "property_rate" = property_population,
+          "total_rate" = total_population
+        ),
         `Violent Crimes` = violent_total,
         `Property Crimes` = property_total,
         `Total Crimes` = total_total,
@@ -520,7 +706,6 @@ server <- function(input, output, session) {
         `Property Crime Rate` = property_rate,
         `Total Crime Rate` = total_rate,
         Counties = counties)
-      defs <- list()
     } else {
       dat <- dat %>% transmute(
         County = county,
@@ -533,20 +718,77 @@ server <- function(input, output, session) {
         `Violent Crime Rate` = violent_rate,
         `Property Crime Rate` = property_rate,
         `Total Crime Rate` = total_rate)
-      defs <- list()
     }
     
-    rate_cols <- c(
-      "Violent Crime Rate",
-      "Property Crime Rate",
-      "Total Crime Rate"
+    # In the all-measures state table, identify which denominator is shown
+    if (is_state_view && input$crime == "total_rate") {
+      dat <- dat %>%
+        rename(`Total Crime Reporting Population` = `Reporting Population`)
+    }
+    
+    # Keep only the selected crime counts and rates, retaining column order
+    crime_columns <- c(
+      "Violent Crimes", "Property Crimes", "Total Crimes",
+      "Violent Crime Rate", "Property Crime Rate", "Total Crime Rate"
+    )
+    
+    selected_columns <- switch(
+      input$crime,
+      violent_rate = c("Violent Crimes", "Violent Crime Rate"),
+      property_rate = c("Property Crimes", "Property Crime Rate"),
+      total_rate = crime_columns
+    )
+    
+    dat <- dat %>%
+      select(-all_of(setdiff(crime_columns, selected_columns)))
+    
+    # Resolve formatting columns after filtering to avoid stale indices
+    rate_cols <- intersect(
+      c("Violent Crime Rate", "Property Crime Rate", "Total Crime Rate"),
+      names(dat)
+    )
+    count_cols <- intersect(
+      c("Census Population", "Reporting Population",
+        "Total Crime Reporting Population", "Violent Crimes", "Property Crimes", "Total Crimes", "Counties"),
+      names(dat)
     )
     
     dat <- dat %>%
       mutate(across(all_of(rate_cols), as.numeric))
     
+    # DataTables uses zero-based indices. State rows have no COVIND column
+    rate_indices <- match(rate_cols, names(dat)) - 1L
+    covind_index <- if (is_state_view) -1L else match("COVIND", names(dat)) - 1L
+    
+    # Use one renderer for both geographic levels, preserving numeric data
+    row_style <- JS(sprintf("
+      function(row, data) {
+        data.forEach(function(value, i) {
+          var missing = value === null || value === undefined;
+          var cell = $('td', row).eq(i);
+          cell.toggleClass('missing-value', missing);
+          if (missing) cell.text('N/A');
+        });
+
+        var covindIndex = %d;
+        var covind = data[covindIndex];
+        var zeroCovind = covindIndex >= 0 &&
+          covind !== null && covind !== undefined &&
+          covind !== '' && Number(covind) === 0;
+
+        [%s].forEach(function(i) {
+          var value = data[i];
+          var available = value !== null && value !== undefined &&
+            value !== '' && isFinite(Number(value));
+          $('td', row).eq(i).toggleClass(
+            'zero-covind', zeroCovind && available
+          );
+        });
+      }
+    ", covind_index, paste(rate_indices, collapse = ", ")))
+    
     tbl <- datatable(
-      dat, rownames = FALSE, escape = TRUE,
+      dat, rownames = FALSE, escape = TRUE, selection = "none",
       filter = list(
         position = "top",
         clear = TRUE,
@@ -575,87 +817,57 @@ server <- function(input, output, session) {
       e.preventDefault();
     });
 
+  // Align the clear filters button with the table filter row
+  function positionClearButton() {
+    var wrapper = $('#table').closest('.table-wrapper');
+    var button = wrapper.find('.clear-filter-btn');
+
+    var filterRow = $(table.table().container())
+      .find('.dataTables_scrollHead thead tr, .dt-scroll-head thead tr')
+      .filter(':visible')
+      .last();
+
+    if (!filterRow.length) return;
+
+    var top = filterRow.offset().top - wrapper.offset().top +
+      (filterRow.outerHeight() - button.outerHeight()) / 2;
+
+    button.css('top', top + 'px');
+  }
+
+  // Reposition when the table loads, redraws, or resizes
+  requestAnimationFrame(positionClearButton);
+
+  table.on('draw.dt', positionClearButton);
+
+  $(window)
+    .off('resize.clearFilterPosition')
+    .on('resize.clearFilterPosition', positionClearButton);
+
   return table;"),
       options = list(
         dom = "lrtip",
         pageLength = 50,
-        lengthMenu = if (input$state == "All") {
+        lengthMenu = if (is_state_view) {
           c(10, 25, 50)
         } else {
           c(10, 25, 50, 100)
         },
         scrollX = TRUE,
         deferRender = TRUE,
-        columnDefs = c(
-          defs,
-          list(list(
-            targets = "_all",
-            defaultContent = "N/A"
-          ))
-        ),
-        rowCallback = if (input$state != "All") {
-          JS("
-    function(row, data) {
-      // Display and style missing values
-      data.forEach(function(value, i) {
-        var missing = value === null || value === undefined;
-        var cell = $('td', row).eq(i);
-        cell.toggleClass('missing-value', missing);
-        if (missing) {
-          cell.text('N/A');
-        }
-      });
-
-      // Add asterisks when COVIND equals zero
-      [7, 8, 9].forEach(function(i) {
-        $('td', row).eq(i).toggleClass(
-          'zero-covind',
-          data[3] !== null &&
-          data[3] !== '' &&
-          Number(data[3]) === 0 &&
-          data[i] !== null &&
-          data[i] !== '' &&
-          isFinite(Number(data[i]))
-        );
-      });
-    }
-  ")
-        } else {
-          JS("
-    function(row, data) {
-      // Display and style missing values
-      data.forEach(function(value, i) {
-        var missing = value === null || value === undefined;
-        var cell = $('td', row).eq(i);
-        cell.toggleClass('missing-value', missing);
-        if (missing) {
-          cell.text('N/A');
-        }
-      });
-    }
-  ")
-        }
+        columnDefs = list(list(
+          targets = "_all",
+          defaultContent = "N/A"
+        )),
+        rowCallback = row_style
       )
     )
     
-    # Format population and offense counts
-    count_cols <- c(
-      "Census Population",
-      "Reporting Population",
-      "Violent Crimes",
-      "Property Crimes",
-      "Total Crimes"
-    )
-    
+    # Round displayed values while retaining numerical sorting and filtering
     tbl <- formatRound(tbl, count_cols, digits = 0)
-    
-    # Format crime rates
     tbl <- formatRound(tbl, rate_cols, digits = 1)
     
-    # Apply geographic-level-specific formatting
-    if (input$state == "All") {
-      tbl <- formatRound(tbl, "Counties", digits = 0)
-    } else {
+    if (!is_state_view) {
       tbl <- formatRound(tbl, "COVIND", digits = 1)
     }
     
